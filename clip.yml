@@ -1,0 +1,96 @@
+name: Make Short
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Video URL (leave empty if using a file in input/)"
+        required: false
+      input_file:
+        description: "OR path of a file in this repo, e.g. input/video.mp4"
+        required: false
+      start:
+        description: "Start time (e.g. 01:23 or 83)"
+        required: false
+        default: "0"
+      end:
+        description: "End time (e.g. 02:10) - max ~60s for a Short"
+        required: true
+      hook:
+        description: "Hook text for first 3 seconds (optional)"
+        required: false
+      voiceover:
+        description: "Voice-over script (optional)"
+        required: false
+      mute_original:
+        description: "Mute original audio when using voice-over"
+        type: boolean
+        default: true
+      music:
+        description: "Music file path, 'random', or empty"
+        required: false
+        default: "random"
+      sfx:
+        description: "Intro sound effect path (e.g. assets/sfx/whoosh.mp3)"
+        required: false
+      framing:
+        type: choice
+        description: "9:16 framing"
+        options: [blur, crop]
+        default: blur
+      whisper_model:
+        type: choice
+        description: "Caption accuracy (bigger = slower)"
+        options: [base, small, medium]
+        default: small
+
+jobs:
+  clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-montserrat fontconfig
+          fc-cache -f
+
+      - name: Install Python deps
+        run: pip install -U -r requirements.txt
+
+      - name: Cookies (optional, helps when YouTube blocks the runner)
+        env:
+          COOKIES: ${{ secrets.YT_COOKIES }}
+        run: |
+          if [ -n "$COOKIES" ]; then echo "$COOKIES" > cookies.txt; fi
+
+      - name: Build the Short
+        env:
+          IN_URL: ${{ inputs.url }}
+          IN_FILE: ${{ inputs.input_file }}
+          IN_HOOK: ${{ inputs.hook }}
+          IN_VO: ${{ inputs.voiceover }}
+        run: |
+          ARGS=(--start "${{ inputs.start }}" --end "${{ inputs.end }}"
+                --framing "${{ inputs.framing }}" --whisper "${{ inputs.whisper_model }}"
+                --out output/short.mp4)
+          if [ -n "$IN_FILE" ]; then ARGS+=(--input "$IN_FILE"); else ARGS+=(--url "$IN_URL"); fi
+          [ -n "$IN_HOOK" ] && ARGS+=(--hook "$IN_HOOK")
+          [ -n "$IN_VO" ] && ARGS+=(--voiceover "$IN_VO")
+          [ "${{ inputs.mute_original }}" = "true" ] && ARGS+=(--mute-original)
+          [ -n "${{ inputs.music }}" ] && ARGS+=(--music "${{ inputs.music }}")
+          [ -n "${{ inputs.sfx }}" ] && ARGS+=(--sfx "${{ inputs.sfx }}")
+          python clipper.py "${ARGS[@]}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: short
+          path: output/short.mp4
+          retention-days: 7
